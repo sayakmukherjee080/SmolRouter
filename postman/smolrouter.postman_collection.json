@@ -323,7 +323,7 @@
               }
             },
             "url": "{{baseUrl}}/api/v1/models",
-            "description": "201 { success: true, data: { id, name, balanceStrategy } }. balanceStrategy is round_robin, least_used, or cache_aware. Optional TPS fields tpsFloor, tpsProbeIntervalMs, and tpsMaxTtftMs may be set at create time; preferredRouteId requires routes, so set it with Update model after adding a route. 422 validation_error (invalid name, strategy, or TPS values, duplicate name)."
+            "description": "201 { success: true, data: { id, name, balanceStrategy } }. balanceStrategy is round_robin, least_used, or cache_aware. Optional TPS fields tpsFloor, tpsProbeIntervalMs, and tpsMaxTtftMs may be set at create time; preferredRouteId requires routes, so set it with Update model after adding a route. 422 validation_error (invalid name, strategy, TPS values, duplicate name)."
           }
         },
         {
@@ -350,7 +350,7 @@
               }
             },
             "url": "{{baseUrl}}/api/v1/models/{{modelId}}",
-            "description": "200 { success: true, data: model }. Accepts name, balanceStrategy (round_robin, least_used, cache_aware), cacheEnabled, downstream prices, and TPS routing: tpsFloor (positive effective tokens/s or null), preferredRouteId (an active route of this model or null), tpsProbeIntervalMs (60000-1800000 or null), and tpsMaxTtftMs (positive int or null). TPS is active only when both tpsFloor and preferredRouteId are set. 422 validation_error on invalid values or a preferred route from another model."
+            "description": "200 { success: true, data: model }. Accepts name, balanceStrategy (round_robin, least_used, cache_aware), cacheEnabled, downstream prices, and TPS routing (tpsFloor, preferredRouteId, tpsProbeIntervalMs, tpsMaxTtftMs). TPS is active only when both tpsFloor and preferredRouteId are set. 422 validation_error on invalid values or a preferred route from another model."
           }
         },
         {
@@ -633,7 +633,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"label\": \"opencode-laptop\"\n}",
+              "raw": "{\n  \"label\": \"opencode-laptop\",\n  \"dataCloak\": {\n    \"mode\": \"cloak\",\n    \"categories\": [\"secrets\", \"credentials\", \"pii\"],\n    \"blockCategories\": [],\n    \"entropy\": true,\n    \"entropyThreshold\": 4.5,\n    \"decode\": false,\n    \"customRules\": [],\n    \"allowlist\": []\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -641,7 +641,7 @@
               }
             },
             "url": "{{baseUrl}}/api/v1/tokens",
-            "description": "201 { success: true, data: { id, label, enabled, createdAt, dailyRequestLimit, monthlyRequestLimit, dailySpendLimit, monthlySpendLimit, raw } }. Budget fields are optional and null/omitted means unlimited. The raw key is returned exactly once; only its SHA-256 hash is stored."
+            "description": "201 { success: true, data: { id, label, enabled, createdAt, dailyRequestLimit, monthlyRequestLimit, dailySpendLimit, monthlySpendLimit, dataCloak, raw } }. Budget fields and dataCloak are optional; null or omitted means unlimited or cloak off. dataCloak accepts mode cloak|block, categories (secrets, credentials, pii), blockCategories (a subset of categories), entropy, entropyThreshold (3-8), decode (URL, base64, HTML entity, NFKC, zero-width, and homoglyph variants), customRules (up to 20 rule objects), and allowlist (up to 100 exact values); it applies to every model the token can call. The raw key is returned exactly once; only its SHA-256 hash is stored. 422 validation_error on invalid dataCloak values."
           }
         },
         {
@@ -660,7 +660,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"enabled\": false\n}",
+              "raw": "{\n  \"enabled\": false,\n  \"dataCloak\": null\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -668,7 +668,7 @@
               }
             },
             "url": "{{baseUrl}}/api/v1/tokens/{{tokenId}}",
-            "description": "200 { success: true, data: token }. Accepts label, enabled, and the four budget fields (dailyRequestLimit, monthlyRequestLimit, dailySpendLimit, monthlySpendLimit); null clears a limit."
+            "description": "200 { success: true, data: token }. Accepts label, enabled, the four budget fields (dailyRequestLimit, monthlyRequestLimit, dailySpendLimit, monthlySpendLimit), and dataCloak (mode, categories, blockCategories, entropy, entropyThreshold, decode, customRules, allowlist); null clears a limit or disables cloak. A dataCloak change applies to the next request made with the token. 422 validation_error on invalid dataCloak values."
           }
         },
         {

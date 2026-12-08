@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createTestApp } from './helpers/app.js';
 import { startStubUpstream, jsonCompletion } from './helpers/upstream.js';
+import { createMetrics } from '../src/gateway/metrics.js';
 
 // Seeds a provider/model/route and returns a scoped token.
 function seed(app, upstreamBase) {
@@ -42,6 +43,22 @@ test('metrics endpoint exposes counters and route health', async (t) => {
   assert.match(text, /smolrouter_tokens_total\{model="metered",direction="output"\} 5/);
   assert.match(text, /smolrouter_estimated_cost_usd_total\{model="metered"\} 0.00002/);
   assert.match(text, /smolrouter_route_healthy\{model="metered",provider="stub"\} 1/);
+});
+
+test('data cloak metrics include scan bytes, detection histogram, and restore failures', () => {
+  const metrics = createMetrics();
+  metrics.recordDataCloak({
+    outcome: 'cloaked', categories: { pii: 2 }, durationMs: 3, scanBytes: 1024,
+  });
+  metrics.recordDataCloakRestoreFailure();
+  const text = metrics.render({ modelsById: new Map(), routesForModel: () => [] });
+  assert.match(text, /smolrouter_data_cloak_requests_total\{outcome="cloaked"\} 1/);
+  assert.match(text, /smolrouter_data_cloak_entities_total\{category="pii"\} 2/);
+  assert.match(text, /smolrouter_data_cloak_scan_bytes_total 1024/);
+  assert.match(text, /smolrouter_data_cloak_restore_failures_total 1/);
+  assert.match(text, /smolrouter_data_cloak_detection_seconds_count\{outcome="cloaked"\} 1/);
+  assert.match(text, /smolrouter_data_cloak_detection_seconds_sum\{outcome="cloaked"\} 0.003/);
+  assert.match(text, /smolrouter_data_cloak_detection_seconds_bucket\{outcome="cloaked",le="0.005"\} 1/);
 });
 
 test('metrics endpoint honours METRICS_TOKEN when configured', async (t) => {

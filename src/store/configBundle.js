@@ -1,5 +1,6 @@
 // Export and merge-import of models, providers, routes, and tokens for migration.
 import { decryptSecret } from '../util/crypto.js';
+import { normalizeDataCloakConfig } from '../util/data_cloak_config.js';
 import { ValidationError } from './validate.js';
 
 // Returns the provider row with the given name, or null.
@@ -62,6 +63,7 @@ export function exportBundle(registry, { includeSecrets = false } = {}) {
     dailySpendLimit: token.dailySpendLimit,
     monthlySpendLimit: token.monthlySpendLimit,
     budgetRules: token.budgetRules,
+    dataCloak: token.dataCloak ?? null,
     modelNames: token.modelIds.map((id) => registry.modelById(id)?.name).filter(Boolean),
   }));
   return {
@@ -133,6 +135,9 @@ function validateBundle(bundle) {
         throw new ValidationError(`model ${model.name} tpsMaxTtftMs must be positive or null`);
       }
     }
+    if (model.dataCloak !== undefined && model.dataCloak !== null) {
+      throw new ValidationError(`model ${model.name} no longer accepts dataCloak; configure it on the gateway token`);
+    }
     if (model.preferredRoute !== undefined && model.preferredRoute !== null) {
       if (typeof model.preferredRoute !== 'object' || typeof model.preferredRoute.provider !== 'string'
         || typeof model.preferredRoute.upstreamModel !== 'string') {
@@ -164,6 +169,13 @@ function validateBundle(bundle) {
     }
     if (token.budgetRules !== undefined && token.budgetRules !== null && !Array.isArray(token.budgetRules)) {
       throw new ValidationError('token budgetRules must be an array');
+    }
+    if (token.dataCloak !== undefined && token.dataCloak !== null) {
+      try {
+        normalizeDataCloakConfig(token.dataCloak);
+      } catch (error) {
+        throw new ValidationError(`token ${token.label ?? token.keyHash} dataCloak: ${error.message}`);
+      }
     }
     for (const rule of token.budgetRules || []) {
       if (!rule || typeof rule !== 'object' || Array.isArray(rule)) {

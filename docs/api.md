@@ -108,6 +108,8 @@ Model `PATCH` accepts `tpsFloor`, `preferredRouteId`, `tpsProbeIntervalMs`, and 
 | `DELETE` | `/api/v1/tokens/:id` |
 | `PUT` | `/api/v1/tokens/:id/models` |
 
+Token `POST` and `PATCH` accept `dataCloak` with `mode`, `categories`, `blockCategories`, `entropy`, `entropyThreshold`, `decode`, `customRules`, and `allowlist`; `null` disables it. See [Data cloak](data-cloak.md).
+
 ### Usage, telemetry, settings, cache
 
 | Method | Path |

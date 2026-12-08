@@ -6,6 +6,7 @@ import { BudgetEngine } from './budgets.js';
 import * as modelStore from './models.js';
 import * as providerStore from './providers.js';
 import * as tokenStore from './tokens.js';
+import { normalizeDataCloakConfig } from '../util/data_cloak_config.js';
 
 export class Registry {
   constructor({ db, config, writer, logger }) {
@@ -132,6 +133,14 @@ export class Registry {
       }
     }
     for (const row of this.db.prepare('SELECT * FROM tokens WHERE deleted_at IS NULL').all()) {
+      let dataCloak = null;
+      if (row.data_cloak) {
+        try {
+          dataCloak = normalizeDataCloakConfig(JSON.parse(row.data_cloak));
+        } catch {
+          dataCloak = null;
+        }
+      }
       const token = {
         id: row.id,
         keyHash: row.key_hash,
@@ -143,6 +152,7 @@ export class Registry {
         monthlyRequestLimit: row.monthly_request_limit,
         dailySpendLimit: row.daily_spend_limit,
         monthlySpendLimit: row.monthly_spend_limit,
+        dataCloak,
       };
       this.tokensByHash.set(token.keyHash, token);
       this.tokenModelIds.set(token.id, new Set());

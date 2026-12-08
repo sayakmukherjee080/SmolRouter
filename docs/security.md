@@ -40,6 +40,7 @@ The token is returned by `POST /api/v1/session` and `GET /api/v1/session`.
 - The optional response cache is the only transient content store. Cached bodies live in memory, are bounded, and can be disabled per model.
 - TPS probes keep token counts and timing only. The probe prompt is configuration, not user content.
 - Telemetry errors are status or error strings, not response bodies.
+- Data cloak holds original values in a per-request in-memory vault and restores them in the response. The vault is never written to SQLite, logs, telemetry, metrics, or audit rows. Telemetry records only the cloaked count and category counts. The policy is per gateway token; model aliases remain routing-only.
 
 ## Audit trail
 

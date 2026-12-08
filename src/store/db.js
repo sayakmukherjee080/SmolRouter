@@ -67,7 +67,7 @@ export function runMigrations(db, migrationsDir, logger) {
       }
     } catch (error) {
       db.exec('ROLLBACK');
-      throw new Error(`Migration ${file} failed: ${error.message}`);
+      throw new Error(`Migration ${file} failed: ${error.message}`, { cause: error });
     }
   }
   return count;

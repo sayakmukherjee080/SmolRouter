@@ -30,6 +30,7 @@ Headers are present when the data is available:
 
 - `X-SmolRouter-Provider`: upstream provider name.
 - `X-Cache`: `hit`, `miss`, `coalesced`, or `bypass`.
+- `X-Data-Cloak`: `cloak`, `blocked`, or `failed` when the gateway token has a data-cloak policy.
 - `X-Request-Cost`, `X-LiteLLM-Response-Cost`: downstream cost for captured non-streaming JSON responses.
 - `X-Budget-Remaining`, `X-Budget-Rules`, `X-Budget-Warning`: budget status for metered keys.
 - `X-LiteLLM-Key-Spend`, `X-LiteLLM-Key-Max-Budget`, `X-LiteLLM-Key-Remaining-Budget`,
@@ -43,7 +44,7 @@ Login at `/admin`.
 
 - Providers: OpenAI-compatible endpoints, key pools, reachability checks.
 - Models: aliases, provider routes, prices, capabilities, context limits, daily caps, downstream prices, TPS routing.
-- Tokens: gateway keys, model scopes, timezones, request/token/amount budget rules.
+- Tokens: gateway keys, model scopes, timezones, request/token/amount budget rules, data cloak.
 - Usage: requests, tokens, cached tokens, spend, margin, cache hit rate, latency, TPS.
 - Logs: attempt telemetry without content.
 - Settings: routing, probes, limits, security, cache, retention, backups, config transfer.

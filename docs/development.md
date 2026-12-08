@@ -33,6 +33,38 @@ npm test
 
 Tests use temporary SQLite databases and stub upstreams. No live provider is required.
 
+Lint:
+
+```bash
+npm run lint
+```
+
+The flat config in `eslint.config.js` covers `src`, `scripts`, `test`, `setup.js`, and the admin web UI. Dev dependencies are pinned exactly.
+
+Data cloak performance:
+
+```bash
+node scripts/bench_data_cloak.js
+```
+
+The benchmark reports request-side cloak, buffered restore, SSE restore, and end-to-end gateway latency. Compare changes against the committed baseline before altering the hot path.
+
+Adversarial data-cloak bench:
+
+```bash
+node scripts/redteam_data_cloak.mjs
+```
+
+It runs detection, restoration, policy, limits, performance, and HTTP cases. Known gaps are reported separately from must-pass failures.
+
+Seeded chaos bench:
+
+```bash
+node scripts/chaos_data_cloak.mjs [seed]
+```
+
+It generates randomized payloads and token policies, runs concurrent HTTP requests across tokens, splits SSE frames at arbitrary byte boundaries, and checks for cross-request leaks, unrestored values, restore mismatches, and telemetry leakage. Run several seeds after changing the payload walker, vault, or SSE path.
+
 Add tests for changed behavior, especially:
 
 - authentication and model scoping,

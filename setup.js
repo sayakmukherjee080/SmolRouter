@@ -141,9 +141,9 @@ export async function main() {
   if (install.status !== 0) throw new Error('npm install failed');
 
   const prompts = createPromptReader();
-  let email = '';
-  let password = '';
-  let httpsAnswer = '';
+  let email;
+  let password;
+  let httpsAnswer;
   try {
     for (;;) {
       email = (await prompts.ask({ prompt: '\nAdmin email: ' })).trim();

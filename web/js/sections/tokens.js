@@ -279,6 +279,117 @@ function budgetSummary(token) {
   return rules.map(ruleSummary).join(' · ');
 }
 
+// Renders the data-cloak policy summary for a token row.
+function cloakLabel(token) {
+  const config = token.dataCloak;
+  if (!config) return '<span class="badge muted">off</span>';
+  const mode = config.mode === 'block' ? 'block' : 'cloak';
+  return `<span class="badge ${mode === 'block' ? 'warn' : 'ok'}">${mode}</span>`;
+}
+
+// Opens the per-token data-cloak dialog.
+function cloakModal(token, onDone) {
+  const config = token.dataCloak ?? {};
+  const enabled = Boolean(config.mode);
+  const mode = config.mode === 'block' ? 'block' : 'cloak';
+  const selected = new Set(config.categories ?? ['secrets', 'credentials', 'pii']);
+  const blocked = new Set(config.blockCategories ?? []);
+  const boxes = (name, isChecked) => ['secrets', 'credentials', 'pii']
+    .map((group) => `<label class="switch">
+      <input type="checkbox" name="${name}" value="${group}"${isChecked(group) ? ' checked' : ''}>
+      <span class="track"></span><span>${group}</span>
+    </label>`).join('');
+  const modal = openModal(`
+    <h3>Data cloak: ${escapeHtml(token.label ?? `token #${token.id}`)}</h3>
+    <p class="modal-sub">The policy applies to every model this key can call. Values are replaced with synthetics before they reach the provider and restored in the response; the vault is per request and in memory.</p>
+    <form id="cloak-form" class="stack">
+      <label class="switch"><input type="checkbox" name="enabled"${enabled ? ' checked' : ''}><span class="track"></span><span>Enable data cloak</span></label>
+      <label class="field"><span>Mode</span>
+        <select name="mode">
+          <option value="cloak"${mode === 'cloak' ? ' selected' : ''}>Cloak, then restore</option>
+          <option value="block"${mode === 'block' ? ' selected' : ''}>Block requests containing sensitive data</option>
+        </select>
+      </label>
+      <div class="field"><span>Categories to detect</span>
+        <div class="row wrap">${boxes('categories', (group) => selected.has(group))}</div>
+      </div>
+      <div class="field"><span>Always block</span>
+        <div class="row wrap">${boxes('blockCategories', (group) => blocked.has(group))}</div>
+        <span class="muted small-label">Only applies to the categories selected above.</span>
+      </div>
+      <div class="form-grid">
+        <label class="switch"><input type="checkbox" name="entropy"${config.entropy === false ? '' : ' checked'}><span class="track"></span><span>High-entropy secret detection</span></label>
+        <label class="field"><span>Entropy threshold (bits/char)</span><input name="entropyThreshold" type="number" min="3" max="8" step="0.1" value="${config.entropyThreshold ?? 4.5}"></label>
+      </div>
+      <label class="switch"><input type="checkbox" name="decode"${config.decode ? ' checked' : ''}><span class="track"></span><span>Decode URL, base64, and obfuscated secrets</span></label>
+      <label class="field"><span>Allowlist (comma-separated)</span><input name="allowlist" value="${escapeHtml((config.allowlist ?? []).join(', '))}" placeholder="alice@example.com"></label>
+      <label class="field"><span>Custom rules (JSON array)</span><textarea name="customRules" rows="4" placeholder='[{"name":"employee","pattern":"EMP-\\d{6}","group":"pii"}]'>${escapeHtml(JSON.stringify(config.customRules ?? [], null, 2))}</textarea></label>
+      <p class="form-error hidden" data-error></p>
+      <div class="form-actions">
+        <button type="button" class="btn ghost" data-close>Cancel</button>
+        <button class="btn primary" type="submit">Save data cloak</button>
+      </div>
+    </form>`);
+  const form = modal.root.querySelector('form');
+  const errorBox = form.querySelector('[data-error]');
+  modal.root.querySelector('[data-close]').addEventListener('click', modal.close);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const enabledValue = form.enabled.checked;
+    const modeValue = form.mode.value;
+    const categories = [...form.querySelectorAll('input[name="categories"]:checked')]
+      .map((input) => input.value);
+    const blockCategories = [...form.querySelectorAll('input[name="blockCategories"]:checked')]
+      .map((input) => input.value).filter((group) => categories.includes(group));
+    const threshold = Number(form.entropyThreshold.value);
+    if (enabledValue && categories.length === 0) {
+      errorBox.textContent = 'Select at least one category, or turn data cloak off.';
+      errorBox.classList.remove('hidden');
+      return;
+    }
+    if (!Number.isFinite(threshold) || threshold < 3 || threshold > 8) {
+      errorBox.textContent = 'Entropy threshold must be between 3 and 8.';
+      errorBox.classList.remove('hidden');
+      return;
+    }
+    let customRules = [];
+    if (form.customRules.value.trim()) {
+      try {
+        customRules = JSON.parse(form.customRules.value);
+      } catch {
+        errorBox.textContent = 'Custom rules must be valid JSON.';
+        errorBox.classList.remove('hidden');
+        return;
+      }
+      if (!Array.isArray(customRules)) {
+        errorBox.textContent = 'Custom rules must be a JSON array.';
+        errorBox.classList.remove('hidden');
+        return;
+      }
+    }
+    const allowlist = form.allowlist.value.split(',').map((item) => item.trim()).filter(Boolean);
+    const dataCloak = enabledValue ? {
+      mode: modeValue,
+      categories,
+      blockCategories,
+      entropy: form.entropy.checked,
+      entropyThreshold: threshold,
+      decode: form.decode.checked,
+      customRules,
+      allowlist,
+    } : null;
+    try {
+      await api(`/tokens/${token.id}`, { method: 'PATCH', body: { dataCloak } });
+      modal.close();
+      toast('Data cloak updated', 'success');
+      onDone();
+    } catch (error) {
+      errorBox.textContent = error.message;
+      errorBox.classList.remove('hidden');
+    }
+  });
+}
+
 // Renders the tokens section and wires its interactions.
 export async function render(main, signal) {
   const [{ tokens }, { models }] = await Promise.all([api('/tokens'), api('/models')]);
@@ -287,17 +398,18 @@ export async function render(main, signal) {
     <div class="page-head section-enter">
       <div>
         <h2>Gateway keys</h2>
-        <p>Bearer keys for client applications; each key sees only its scoped models and optional budget rules.</p>
+        <p>Bearer keys for client applications; each key sees only its scoped models, optional budget rules, and optional data cloak.</p>
       </div>
       <button class="btn primary" id="new-token" type="button">New key</button>
     </div>
     <div class="card">
       ${tokens.length ? `<div class="table-scroll"><table class="data-table">
-        <thead><tr><th>Label</th><th>Status</th><th>Scoped models</th><th>Budgets</th><th>Reset</th><th>Created</th><th></th></tr></thead>
+        <thead><tr><th>Label</th><th>Status</th><th>Cloak</th><th>Scoped models</th><th>Budgets</th><th>Reset</th><th>Created</th><th></th></tr></thead>
         <tbody>${tokens.map((token) => `
           <tr>
             <td>${escapeHtml(token.label ?? `token #${token.id}`)}</td>
             <td><span class="badge ${token.enabled ? 'ok' : 'muted'}"><span class="dot"></span>${token.enabled ? 'Enabled' : 'Disabled'}</span></td>
+            <td>${cloakLabel(token)}</td>
             <td>${token.modelIds.length ? escapeHtml(token.modelIds.map((id) => modelNames.get(id) ?? `#${id}`).join(', ')) : '<span class="muted">none</span>'}</td>
             <td class="muted">${token.budgetWarnings?.length ? '<span class="badge warn">near limit</span> ' : ''}${escapeHtml(budgetSummary(token))}</td>
             <td class="muted">${escapeHtml(token.timezone ?? 'UTC')}</td>
@@ -305,6 +417,7 @@ export async function render(main, signal) {
             <td><div class="inline-actions">
               <button class="btn ghost small" data-action="budgets" data-id="${token.id}">Budgets</button>
               <button class="btn ghost small" data-action="scope" data-id="${token.id}">Scope</button>
+              <button class="btn ghost small" data-action="cloak" data-id="${token.id}">Cloak</button>
               <button class="btn ghost small" data-action="toggle" data-id="${token.id}" data-enabled="${token.enabled}">${token.enabled ? 'Disable' : 'Enable'}</button>
               <button class="btn danger small" data-action="delete" data-id="${token.id}" data-label="${escapeHtml(token.label ?? `#${token.id}`)}">Delete</button>
             </div></td>
@@ -325,6 +438,10 @@ export async function render(main, signal) {
     }
     if (trigger.dataset.action === 'scope' && token) {
       scopeModal(token, models, rerender);
+      return;
+    }
+    if (trigger.dataset.action === 'cloak' && token) {
+      cloakModal(token, rerender);
       return;
     }
     if (trigger.dataset.action === 'toggle' && token) {

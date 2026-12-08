@@ -1,5 +1,6 @@
 // Gateway token mutations, timezone, and unified budget-rule management.
 import { randomTokenHex, sha256Hex } from '../util/crypto.js';
+import { normalizeDataCloakConfig } from '../util/data_cloak_config.js';
 import { ValidationError, optionalLimit } from './validate.js';
 import { requireModel } from './models.js';
 import { normalizeRules } from './budgets.js';
@@ -7,6 +8,15 @@ import { normalizeRules } from './budgets.js';
 // Returns the active billing currency for newly stored monetary values.
 function billingCurrency(registry) {
   return String(registry.setting('billing_currency', registry.config.billingCurrency)).toUpperCase();
+}
+
+// Validates an optional data-cloak policy, mapping failures to validation errors.
+function optionalDataCloak(value) {
+  try {
+    return normalizeDataCloakConfig(value);
+  } catch (error) {
+    throw new ValidationError(error.message);
+  }
 }
 
 // Returns the configured budget-event retention in days.
@@ -75,6 +85,7 @@ export function createToken(registry, {
   dailySpendLimit = null,
   monthlySpendLimit = null,
   budgetRules = null,
+  dataCloak = null,
 } = {}) {
   const raw = randomTokenHex(24);
   const keyHash = sha256Hex(raw);
@@ -87,15 +98,17 @@ export function createToken(registry, {
     monthlySpendLimit: optionalLimit(monthlySpendLimit, 'monthly_spend_limit'),
   };
   const rules = rulesForWrite(registry, budgetRules, budgets, zone);
+  const dataCloakValue = optionalDataCloak(dataCloak);
   let id;
   registry.db.exec('BEGIN IMMEDIATE');
   try {
     const info = registry.db.prepare(`INSERT INTO tokens
-      (key_hash, label, enabled, daily_request_limit, monthly_request_limit, daily_spend_limit, monthly_spend_limit, timezone, created_at)
-      VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?)`)
+      (key_hash, label, enabled, daily_request_limit, monthly_request_limit, daily_spend_limit, monthly_spend_limit, timezone, data_cloak, created_at)
+      VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?)`)
       .run(keyHash, label ? String(label).slice(0, 200) : null,
         budgets.dailyRequestLimit, budgets.monthlyRequestLimit,
-        budgets.dailySpendLimit, budgets.monthlySpendLimit, zone, now);
+        budgets.dailySpendLimit, budgets.monthlySpendLimit, zone,
+        dataCloakValue ? JSON.stringify(dataCloakValue) : null, now);
     id = Number(info.lastInsertRowid);
     registry.budgets.replaceRulesInside(id, rules);
     registry.db.exec('COMMIT');
@@ -105,7 +118,7 @@ export function createToken(registry, {
   }
   const token = {
     id, keyHash, label, enabled: true,
-    timezone: zone, createdAt: now, ...budgets,
+    timezone: zone, createdAt: now, ...budgets, dataCloak: dataCloakValue,
   };
   registry.tokensByHash.set(token.keyHash, token);
   registry.tokenModelIds.set(token.id, new Set());
@@ -126,6 +139,7 @@ export function updateToken(registry, tokenId, patch) {
     dailySpendLimit: patch.dailySpendLimit === undefined ? token.dailySpendLimit : optionalLimit(patch.dailySpendLimit, 'daily_spend_limit'),
     monthlySpendLimit: patch.monthlySpendLimit === undefined ? token.monthlySpendLimit : optionalLimit(patch.monthlySpendLimit, 'monthly_spend_limit'),
   };
+  const dataCloak = patch.dataCloak === undefined ? token.dataCloak : optionalDataCloak(patch.dataCloak);
 
   let nextRules = null;
   if (patch.budgetRules !== undefined && patch.budgetRules !== null && !Array.isArray(patch.budgetRules)) {
@@ -147,9 +161,10 @@ export function updateToken(registry, tokenId, patch) {
   registry.db.exec('BEGIN IMMEDIATE');
   try {
     registry.db.prepare(`UPDATE tokens SET label = ?, enabled = ?, daily_request_limit = ?, monthly_request_limit = ?,
-      daily_spend_limit = ?, monthly_spend_limit = ?, timezone = ? WHERE id = ?`)
+      daily_spend_limit = ?, monthly_spend_limit = ?, timezone = ?, data_cloak = ? WHERE id = ?`)
       .run(label, enabled ? 1 : 0, budgets.dailyRequestLimit, budgets.monthlyRequestLimit,
-        budgets.dailySpendLimit, budgets.monthlySpendLimit, timezone, token.id);
+        budgets.dailySpendLimit, budgets.monthlySpendLimit, timezone,
+        dataCloak ? JSON.stringify(dataCloak) : null, token.id);
     if (nextRules !== null) registry.budgets.replaceRulesInside(token.id, nextRules);
     registry.db.exec('COMMIT');
   } catch (error) {
@@ -159,6 +174,7 @@ export function updateToken(registry, tokenId, patch) {
   token.label = label;
   token.enabled = enabled;
   token.timezone = timezone;
+  token.dataCloak = dataCloak;
   Object.assign(token, budgets);
   if (nextRules !== null) registry.budgets.reloadToken(token.id);
   return token;
@@ -219,6 +235,7 @@ export function importToken(registry, {
   keyHash, label = null, enabled = true, timezone = 'UTC',
   dailyRequestLimit = null, monthlyRequestLimit = null,
   dailySpendLimit = null, monthlySpendLimit = null, modelNames = [], budgetRules = null,
+  dataCloak = null,
 } = {}) {
   const hash = String(keyHash || '').trim();
   if (!hash || !/^[a-f0-9]{64}$/i.test(hash)) throw new ValidationError('invalid token hash');
@@ -230,6 +247,7 @@ export function importToken(registry, {
     dailySpendLimit: optionalLimit(dailySpendLimit, 'daily_spend_limit'),
     monthlySpendLimit: optionalLimit(monthlySpendLimit, 'monthly_spend_limit'),
   };
+  const dataCloakValue = optionalDataCloak(dataCloak);
   if (Array.isArray(budgetRules)) {
     for (const rule of budgetRules) {
       if (rule && rule.metric === 'amount' && (rule.currency === undefined || rule.currency === null)) {
@@ -249,11 +267,12 @@ export function importToken(registry, {
   registry.db.exec('BEGIN IMMEDIATE');
   try {
     const info = registry.db.prepare(`INSERT INTO tokens
-      (key_hash, label, enabled, daily_request_limit, monthly_request_limit, daily_spend_limit, monthly_spend_limit, timezone, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      (key_hash, label, enabled, daily_request_limit, monthly_request_limit, daily_spend_limit, monthly_spend_limit, timezone, data_cloak, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(hash, label ? String(label).slice(0, 200) : null, enabled ? 1 : 0,
         budgets.dailyRequestLimit, budgets.monthlyRequestLimit,
-        budgets.dailySpendLimit, budgets.monthlySpendLimit, zone, now);
+        budgets.dailySpendLimit, budgets.monthlySpendLimit, zone,
+        dataCloakValue ? JSON.stringify(dataCloakValue) : null, now);
     id = Number(info.lastInsertRowid);
     registry.budgets.replaceRulesInside(id, rules);
     const insertModel = registry.db.prepare('INSERT INTO token_models (token_id, model_id) VALUES (?, ?)');
@@ -263,7 +282,10 @@ export function importToken(registry, {
     registry.db.exec('ROLLBACK');
     throw error;
   }
-  const token = { id, keyHash: hash, label, enabled: Boolean(enabled), timezone: zone, createdAt: now, ...budgets };
+  const token = {
+    id, keyHash: hash, label, enabled: Boolean(enabled), timezone: zone, createdAt: now,
+    ...budgets, dataCloak: dataCloakValue,
+  };
   registry.tokensByHash.set(token.keyHash, token);
   registry.tokenModelIds.set(token.id, new Set(modelIds));
   registry.budgets.reloadToken(token.id);

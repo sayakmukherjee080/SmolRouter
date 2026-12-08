@@ -23,6 +23,7 @@ There are no runtime npm dependencies, no database server, and no build step. No
 - Provider key pools with round-robin rotation and automatic auth-failure benching.
 - Failover with capped backoff, cooldowns, recovery probes, and proactive health checks.
 - TPS-aware routing with a preferred route, effective-TPS floor, fallback, and recovery probes.
+- Per-token data cloak: each gateway key can detect secrets, credentials, and PII (including common names, street addresses, and PO boxes), replace them with synthetics before forwarding, and restore originals in buffered JSON and streaming responses.
 - Exact response cache, singleflight coalescing, and prompt-cache savings tracking.
 - Upstream and downstream pricing, per-key budget rules, and currency conversion.
 - Capability routing for `tools`, `vision`, `audio`, `json`, `reasoning`, and max context.
@@ -66,6 +67,7 @@ See [Installation](docs/installation.md) for setup details, reverse proxies, upg
 | [Installation](docs/installation.md) | Setup, first start, reverse proxy, upgrades, restore. |
 | [Usage](docs/usage.md) | Client configuration, requests, headers, dashboard, errors. |
 | [TPS-aware routing](docs/tps-routing.md) | Preferred routes, demotion, fallback, probes, configuration. |
+| [Data cloak](docs/data-cloak.md) | Secret, credential, and PII masking, restoration, limits, telemetry. |
 | [Billing and budgets](docs/billing.md) | Pricing layers, budget rules, currency, LiteLLM surfaces. |
 | [Operations](docs/operations.md) | Health, metrics, jobs, backups, retention, configuration. |
 | [API reference](docs/api.md) | Response envelopes, endpoint map, Postman collection. |
@@ -82,6 +84,7 @@ Every environment variable is documented in [`.env.example`](.env.example). The 
 - Gateway keys are SHA-256 hashed and scoped to models.
 - Provider keys are AES-256-GCM encrypted at rest and never returned.
 - Telemetry, usage, and TPS records store metadata only. Prompt and completion content is not stored.
+- Data cloak replaces sensitive values in memory and restores them in the response. The per-request vault is never logged or persisted, and the policy is per gateway token. Detection is heuristic, not a named-entity recogniser; treat it as a guardrail, not a guarantee.
 - The optional response cache keeps response bodies in memory only. It is bounded and can be disabled per model.
 
 See [Security](docs/security.md).
@@ -96,6 +99,7 @@ Other `POST /v1/*` paths are routed when the JSON body contains a `model` field.
 
 ```bash
 npm test
+npm run lint
 ```
 
 Tests use temporary SQLite databases and stub upstreams; no live provider is required. See [Development](docs/development.md).

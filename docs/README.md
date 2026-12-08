@@ -4,6 +4,7 @@
 - [Installation](installation.md): setup, first start, reverse proxy, upgrades, restore.
 - [Usage](usage.md): client configuration, requests, headers, dashboard, errors.
 - [TPS-aware routing](tps-routing.md): preferred routes, demotion, fallback, probes, configuration.
+- [Data cloak](data-cloak.md): detection, synthetic replacement, response restoration, limits, telemetry.
 - [Billing and budgets](billing.md): pricing, budget rules, currency, LiteLLM surfaces.
 - [Operations](operations.md): health, metrics, background jobs, backups, retention, configuration.
 - [API reference](api.md): envelopes, endpoint map, Postman collection.

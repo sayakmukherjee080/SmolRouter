@@ -15,12 +15,13 @@ import { createInfo } from './info.js';
 import { createProbeRunner } from './probe_runner.js';
 import { createResponseHandler } from './response.js';
 import { createTpsController } from './tps.js';
+import { createDataCloak, DataCloakError } from './data_cloak.js';
 import {
-  resolveDownstreamPrices, computeDownstreamCost,
-  maxDownstreamEstimate, hasDownstreamPrices,
+  resolveDownstreamPrices, computeDownstreamCost, hasDownstreamPrices,
 } from './pricing.js';
 import { buildRequirements, hasCompatibleRoute, InputError } from './requirements.js';
 import { requestCacheKey, ResponseCache, SingleFlight } from './cache.js';
+import { createUsageReserver } from './reservations.js';
 
 const FAILOVER_STATUSES = new Set([404, 408, 409, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524]);
 const AUTH_STATUSES = new Set([401, 403]);
@@ -152,9 +153,113 @@ export function createGateway({
       return openAiError(`The model '${requestedModel}' does not exist`, 'model_not_found', 404);
     }
 
+    const originalPayload = payload;
+    const streaming = payload.stream === true;
+    const currency = String(registry.setting('billing_currency', config.billingCurrency)).toUpperCase();
+    if (hasDownstreamPrices(model) && String(model.downstreamCurrency || 'USD').toUpperCase() !== currency) {
+      return openAiError(
+        `Model pricing currency ${model.downstreamCurrency} does not match billing currency ${currency}`,
+        'currency_mismatch', 409,
+      );
+    }
+    const fxRate = await fx.rate(currency);
+    const budgetRatio = () => registry.setting('budget_warn_ratio', config.budgetWarnRatio);
+    const policyKey = token.dataCloak ? JSON.stringify(token.dataCloak) : 'off';
+    const cacheEligible = cacheEnabledFor(model) && !streaming && payload.temperature === 0;
+    const cacheKey = cacheEligible ? requestCacheKey(model.id, originalPayload, policyKey) : null;
+
+    let initialRequirements;
+    try {
+      initialRequirements = buildRequirements(originalPayload, rawBody.length);
+    } catch (error) {
+      if (error instanceof InputError) return openAiError(error.message, 'invalid_request_error', 400);
+      throw error;
+    }
+
+    // Reserves token rules for an estimated usage and returns settlement helpers.
+    const reserveUsage = createUsageReserver({
+      registry, token, model, fxRate, currency, metrics, logger, onReserved, budgetRatio,
+    });
+
+    // A cache hit stores the restored body and is keyed by the original payload and policy.
+    if (cacheKey) {
+      const hit = responseCache.get(cacheKey);
+      if (hit) {
+        const downstreamCost = computeDownstreamCost(cachePrices(model, fxRate, currency), {
+          inputTokens: hit.inputTokens ?? 0,
+          outputTokens: hit.outputTokens ?? 0,
+          cachedTokens: hit.cachedTokens ?? 0,
+        }) ?? 0;
+        const billing = reserveUsage({
+          inputTokens: initialRequirements.estimatedInputTokens,
+          outputTokens: initialRequirements.maxOutputTokens,
+        });
+        if (billing.error) return billing.error;
+        billing.settle({
+          requests: 1,
+          tokensIn: hit.inputTokens ?? 0,
+          tokensOut: hit.outputTokens ?? 0,
+          amount: downstreamCost,
+        });
+        metrics?.recordCache({ model: model.name, outcome: 'hit', savedCost: hit.cost });
+        telemetry.queue({
+          type: 'cache', ts: Date.now(), tokenId: token.id, modelId: model.id, outcome: 'hit',
+          savedCost: hit.cost, savedTokensIn: hit.inputTokens ?? 0, savedTokensOut: hit.outputTokens ?? 0,
+          inputTokens: hit.inputTokens ?? 0, outputTokens: hit.outputTokens ?? 0,
+          downstreamCost, currency, fxRate,
+        });
+        return cacheResponse(hit, registry.tokenBudgetReport(token, budgetRatio()), model.name, downstreamCost);
+      }
+    }
+
+    let cloak = null;
+    let cloakStats = null;
+    if (token.dataCloak) {
+      cloak = createDataCloak(token.dataCloak);
+    }
+    if (cloak) {
+      try {
+        const cloaked = cloak.cloakPayload(payload);
+        cloakStats = cloaked.stats;
+        const cloakDurationMs = performance.now() - cloakStats.startedAt;
+        if (cloaked.blocked) {
+          metrics?.recordDataCloak({
+            outcome: 'blocked', categories: cloakStats.categories,
+            durationMs: cloakDurationMs, scanBytes: cloakStats.scannedBytes,
+          });
+          telemetry.queue({
+            type: 'event', ts: Date.now(), tokenId: token.id, modelId: model.id,
+            attempt: 1, status: 403, latencyMs: 0, error: 'data_cloak_blocked', isProbe: false,
+            dataCloakCount: cloakStats.count,
+            dataCloakCategories: JSON.stringify(cloakStats.categories),
+          });
+          const response = openAiError(
+            'Request blocked by data cloak policy', 'data_cloak_blocked', 403, 'permission_error',
+          );
+          response.headers.set('x-data-cloak', 'blocked');
+          return response;
+        }
+        payload = cloaked.payload;
+        metrics?.recordDataCloak({
+          outcome: cloakStats.count > 0 ? 'cloaked' : 'clean',
+          categories: cloakStats.categories,
+          durationMs: cloakDurationMs,
+          scanBytes: cloakStats.scannedBytes,
+        });
+      } catch (error) {
+        if (error instanceof DataCloakError) {
+          metrics?.recordDataCloak({ outcome: 'error' });
+          const type = error.status >= 500 ? 'api_error' : 'invalid_request_error';
+          return openAiError(error.message, error.code, error.status, type);
+        }
+        throw error;
+      }
+    }
+
     let requirements;
     try {
-      requirements = buildRequirements(payload, rawBody.length);
+      const outboundBytes = Buffer.byteLength(JSON.stringify(payload), 'utf8');
+      requirements = buildRequirements(payload, outboundBytes);
     } catch (error) {
       if (error instanceof InputError) return openAiError(error.message, 'invalid_request_error', 400);
       throw error;
@@ -166,76 +271,24 @@ export function createGateway({
       );
     }
 
-    const streaming = payload.stream === true;
     if (streaming) {
       const options = (payload.stream_options && typeof payload.stream_options === 'object')
         ? payload.stream_options : {};
       if (!options.include_usage) payload.stream_options = { ...options, include_usage: true };
     }
 
-    const currency = String(registry.setting('billing_currency', config.billingCurrency)).toUpperCase();
-    if (hasDownstreamPrices(model) && String(model.downstreamCurrency || 'USD').toUpperCase() !== currency) {
-      return openAiError(
-        `Model pricing currency ${model.downstreamCurrency} does not match billing currency ${currency}`,
-        'currency_mismatch', 409,
-      );
-    }
-    const fxRate = await fx.rate(currency);
-    const usageEstimate = {
+    const billing = reserveUsage({
       inputTokens: requirements.estimatedInputTokens,
       outputTokens: requirements.maxOutputTokens,
-    };
-    const routes = registry.routesForModel(model.id);
-    const estimatedAmount = maxDownstreamEstimate(model, routes, fxRate, usageEstimate, currency);
-    const hasAmountRules = registry.budgetRulesForToken(token.id).some((rule) => rule.metric === 'amount');
-    if (hasAmountRules && estimatedAmount === null) {
-      return openAiError('Currency conversion unavailable for amount budgets', 'fx_unavailable', 503, 'api_error');
-    }
-    const reservation = registry.reserveTokenRules(token, {
-      tokensIn: usageEstimate.inputTokens,
-      tokensOut: usageEstimate.outputTokens,
-      amount: estimatedAmount ?? 0,
     });
-    if (!reservation.ok) {
-      metrics?.recordBudgetRejection();
-      const response = openAiError(`Token budget exceeded (${reservation.reason})`, 'budget_exceeded', 429, 'insufficient_quota');
-      applyBudgetHeaders(response.headers, registry.tokenBudgetReport(token, warnRatio));
-      return response;
-    }
-    const handles = reservation.handles;
-    onReserved();
-    const settlement = { settled: false };
-    // Reconciles reserved rule counters with actual usage exactly once.
-    const settle = (actual, when = Date.now()) => {
-      if (settlement.settled) return;
-      try {
-        registry.reconcileTokenRules(handles, actual, when);
-      } catch (error) {
-        logger.error('token rule reconcile failed', { tokenId: token.id, error: error.message });
-        registry.releaseTokenRules(handles);
-      } finally {
-        settlement.settled = true;
-        registry.endRequest();
-      }
-    };
-    // Releases unused reservations exactly once.
-    const abandon = () => {
-      if (settlement.settled) return;
-      settlement.settled = true;
-      try {
-        registry.releaseTokenRules(handles);
-      } finally {
-        registry.endRequest();
-      }
-    };
+    if (billing.error) return billing.error;
+    const { settle, abandon } = billing;
 
     const runAttempts = (capture) => attemptLoop({
       request, token, model, payload, subPath, requirements, capture, fxRate, currency, settle, abandon,
+      cloak, cloakStats,
     });
 
-    const cacheEligible = cacheEnabledFor(model) && !streaming && payload.temperature === 0;
-    const cacheKey = cacheEligible ? requestCacheKey(model.id, payload) : null;
-    const budgetRatio = () => registry.setting('budget_warn_ratio', config.budgetWarnRatio);
     try {
       if (cacheKey) {
         const hit = responseCache.get(cacheKey);
@@ -320,6 +373,7 @@ export function createGateway({
   // Runs the route selection and failover loop for one client request.
   async function attemptLoop({
     request, token, model, payload, subPath, requirements, capture, fxRate, currency, settle, abandon,
+    cloak, cloakStats,
   }) {
     const excluded = new Set();
     const keyFailures = new Map();
@@ -407,7 +461,7 @@ export function createGateway({
       try {
         result = await attemptRoute({
           request, route, provider, key, payload, subPath, token, model, attempt, capture,
-          fxRate, currency, prices, settle, abandon,
+          fxRate, currency, prices, settle, abandon, cloak, cloakStats,
         });
       } catch (error) {
         if (request.signal.aborted) {
@@ -472,7 +526,7 @@ export function createGateway({
   // Executes one upstream attempt and maps the outcome for the retry loop.
   async function attemptRoute({
     request, route, provider, key, payload, subPath, token, model, attempt, capture,
-    fxRate, currency, prices, settle, abandon,
+    fxRate, currency, prices, settle, abandon, cloak, cloakStats,
   }) {
     const outboundBody = Buffer.from(JSON.stringify({ ...payload, model: route.upstreamModel }));
     const controller = new AbortController();
@@ -519,6 +573,7 @@ export function createGateway({
     return responseHandler.passThrough({
       request, upstream, route, provider, key, token, model, attempt, latencyMs, startedPerf,
       watchdog, onClientAbort, countUsage, capture, fxRate, currency, prices, settle, abandon,
+      cloak, cloakStats,
     });
   }
 

@@ -20,10 +20,10 @@ function canonicalPayload(payload) {
   return copy;
 }
 
-// Builds the deterministic cache key for a model and request payload, or null when unsafe.
-export function requestCacheKey(modelId, payload) {
+// Builds the deterministic cache key for a model, request payload, and policy salt.
+export function requestCacheKey(modelId, payload, extra = '') {
   try {
-    return sha256Hex(`${modelId}:${stableStringify(canonicalPayload(payload))}`);
+    return sha256Hex(`${modelId}:${extra}:${stableStringify(canonicalPayload(payload))}`);
   } catch {
     return null;
   }

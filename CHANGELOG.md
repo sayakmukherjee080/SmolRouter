@@ -2,6 +2,72 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0] - 2026-12-08
+
+### Added
+
+- Restored-body response cache for cloaked requests, keyed by the original payload and token policy, with singleflight coalescing.
+- Detector prechecks, entropy token gate, 4 MB/250 ms scan caps, copy-on-write payloads, per-string dedup, and empty-vault fast paths.
+- Key-driven redaction for sensitive JSON keys in `metadata`, top-level fields, unknown nested objects, and object/JSON-string tool arguments.
+- Strict decode of URL, base64, HTML-entity, NFKC/full-width, zero-width, and common Latin-lookalike/Cyrillic homoglyph variants (`decode`), off by default.
+- IBAN, SSN, Aadhaar, PAN, passport, Bitcoin/Ethereum, URL userinfo, `Bearer`/`Basic`, IPv4/IPv6, international phone, and MAC detectors.
+- Common person-name and street-address heuristics, plus name and address as sensitive keys.
+- Person names from person-verb and intro context, PO-box detection, wider street-suffix coverage, and place-name guards.
+- Custom rules (up to 20) and an exact-value allowlist (up to 100) per token.
+- Per-string leak and unrestored-synthetic checks; mangled-synthetic detection; SSE content, reasoning, and tool-call argument carry for split synthetics.
+- Scan-byte and restore-failure counters plus a detection-duration histogram.
+- Synthetic collision avoidance against source values.
+- Red-team and seeded chaos benches in `scripts/redteam_data_cloak.mjs` and `scripts/chaos_data_cloak.mjs`.
+- ESLint flat config and `npm run lint`, with dev dependencies pinned exactly.
+
+### Fixed
+
+- Synthetics no longer collide with literal values already present in the prompt.
+- Weak values under credential keys are cloaked by key, not only by pattern.
+- SSE content, reasoning, and tool-call argument deltas split across chunks restore correctly.
+- Detectors no longer miss matches that touch punctuation or trailing digits, including emails, phones, IPs, cards, IBANs, SSNs, Aadhaar, MAC addresses, passport numbers, and names.
+- Email addresses followed by sentence punctuation are detected.
+- Zero-length custom rules cannot loop indefinitely.
+- Catastrophic custom-rule patterns are rejected at validation.
+- Deep payload and response nesting fails closed.
+- Unknown top-level and nested object fields are walked.
+- Image URLs containing credentials fail closed.
+- Spaced, zero-width, and truncated synthetics fail closed instead of reaching the client.
+
+### Changed
+
+- Cloaked requests now use the exact response cache and singleflight. Entries hold the restored body and are keyed by the original payload and token policy, so a policy change creates a new key.
+- Detector prechecks and scan caps replace unconditional full-text scanning; the default hot path is faster on clean prompts.
+- The prompt walk covers Responses API input items, tool schema text, metadata, user, top-level unknown fields, and object/JSON-string tool arguments.
+
+### Security
+
+- Detection failures, scan-cap hits, and incomplete restoration fail closed.
+- Vaults are destroyed after buffered restoration and on SSE completion or cancel.
+
+## [3.1.0] - 2026-11-24
+
+### Added
+
+- Native data cloak: per-token detection and synthetic replacement of secrets, credentials, and PII, with restoration in buffered JSON and streaming SSE responses.
+- Modes `off`, `cloak`, and `block`, selectable categories, optional high-entropy detection, and forced blocking per category.
+- `X-Data-Cloak` response header showing `cloak`, `blocked`, or `failed`.
+- Data-cloak controls in the tokens admin UI and the token admin API (`dataCloak`), togglable at any time.
+- Config export/import preserves the token data-cloak policy.
+- Telemetry columns `data_cloak_count` and `data_cloak_categories`; Prometheus families `smolrouter_data_cloak_requests_total` and `smolrouter_data_cloak_entities_total`.
+- Migrations `012_data_cloak.sql` (telemetry columns) and `013_token_data_cloak.sql` (`tokens.data_cloak`; removes the unused `models.data_cloak`).
+- `/docs/data-cloak.md`.
+
+### Changed
+
+- Cloaked requests bypass the exact response cache and singleflight.
+- Responses of an unsupported content type fail closed when cloaking.
+
+### Security
+
+- The data-cloak vault is per request, in memory, and never logged or persisted.
+- Blocked requests are rejected before any upstream call.
+
 ## [3.0.0] - 2026-11-08
 
 ### Changed
