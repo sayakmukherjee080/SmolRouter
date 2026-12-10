@@ -85,3 +85,25 @@ test('rates older than the maximum stale age are not served', async () => {
   await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(await fx.rate(), null, 'an expired stale rate is rejected');
 });
+
+test('the fallback source is asked only after the first fails and never gets the API key', async () => {
+  const seen = [];
+  let fail = false;
+  const fetchImpl = async (url, options) => {
+    const { hostname, searchParams } = new URL(url);
+    seen.push({ hostname, key: searchParams.get('apikey') ?? options.headers['x-api-key'] ?? null });
+    if (fail && hostname === 'fx.test') throw new Error('fx down');
+    return new Response(JSON.stringify({ rates: { INR: hostname === 'fx.test' ? 83 : 84 } }), { status: 200 });
+  };
+  const config = { billingCurrency: 'INR', fxApiUrl: 'https://fx.test/latest', fxApiKey: 'secret', fxApiFallbackUrl: 'https://backup.test/latest', fxCacheTtlMs: 0 };
+  const fx = createFx({ config, registry: registryWith(), fetchImpl });
+
+  assert.equal(await fx.rate(), 83);
+  assert.deepEqual(seen, [{ hostname: 'fx.test', key: 'secret' }]);
+  fail = true;
+  assert.equal(await fx.rate(), 84);
+  assert.deepEqual(seen.at(-1), { hostname: 'backup.test', key: null });
+
+  const withoutFallback = createFx({ config: { ...config, fxApiFallbackUrl: '' }, registry: registryWith(), fetchImpl });
+  assert.equal(await withoutFallback.rate(), null, 'no fallback is asked when none is set');
+});
