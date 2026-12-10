@@ -2,6 +2,12 @@
 
 All notable changes are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `FX_API_FALLBACK_URL`: optional second FX source, asked only when `FX_API_URL` fails. Empty by default.
+
 ## [3.2.0] - 2026-12-08
 
 ### Added

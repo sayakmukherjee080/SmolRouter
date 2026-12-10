@@ -15,33 +15,39 @@ export function createFx({ config, registry, fetchImpl = fetch }) {
     return registry.setting('fx_max_stale_ms', config.fxMaxStaleMs ?? DEFAULT_FX_MAX_STALE_MS);
   }
 
-  // Fetches one rate and updates the cache.
-  async function fetchRate(wanted, now) {
-    let url;
-    try {
-      url = new URL(config.fxApiUrl);
-    } catch {
-      return null;
-    }
+  // Requests one rate from one source. Throws when the source has no usable answer.
+  async function requestRate(source, apiKey, wanted) {
+    const url = new URL(source);
     url.searchParams.set('from', 'USD');
     url.searchParams.set('to', wanted);
-    if (config.fxApiKey) url.searchParams.set('apikey', config.fxApiKey);
-    try {
-      const response = await fetchImpl(url, {
-        signal: AbortSignal.timeout(3000),
-        headers: config.fxApiKey ? { 'x-api-key': config.fxApiKey } : {},
-      });
-      const payload = await response.json();
-      const value = Number(payload?.rates?.[wanted]);
-      if (!response.ok || !Number.isFinite(value) || value <= 0) throw new Error('invalid fx response');
-      const ttl = registry.setting('fx_cache_ttl_ms', config.fxCacheTtlMs);
-      cached.set(wanted, { rate: value, fetchedAt: now, expiresAt: now + ttl });
-      return value;
-    } catch {
-      const previous = cached.get(wanted);
-      if (previous && now - previous.fetchedAt <= maxStaleMs()) return previous.rate;
-      return null;
+    if (apiKey) url.searchParams.set('apikey', apiKey);
+    const response = await fetchImpl(url, {
+      signal: AbortSignal.timeout(3000),
+      headers: apiKey ? { 'x-api-key': apiKey } : {},
+    });
+    const payload = await response.json();
+    const value = Number(payload?.rates?.[wanted]);
+    if (!response.ok || !Number.isFinite(value) || value <= 0) throw new Error('invalid fx response');
+    return value;
+  }
+
+  // Fetches one rate and updates the cache. The optional fallback source never receives the API key.
+  async function fetchRate(wanted, now) {
+    const sources = [[config.fxApiUrl, config.fxApiKey]];
+    if (config.fxApiFallbackUrl) sources.push([config.fxApiFallbackUrl, '']);
+    for (const [source, apiKey] of sources) {
+      try {
+        const value = await requestRate(source, apiKey, wanted);
+        const ttl = registry.setting('fx_cache_ttl_ms', config.fxCacheTtlMs);
+        cached.set(wanted, { rate: value, fetchedAt: now, expiresAt: now + ttl });
+        return value;
+      } catch {
+        // Try the next source, then the last cached rate.
+      }
     }
+    const previous = cached.get(wanted);
+    if (previous && now - previous.fetchedAt <= maxStaleMs()) return previous.rate;
+    return null;
   }
 
   // Returns a cached or freshly fetched conversion rate, or null when unavailable.

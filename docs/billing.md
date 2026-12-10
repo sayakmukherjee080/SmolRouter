@@ -39,6 +39,7 @@ Rule windows longer than `TOKEN_USAGE_RETENTION_DAYS` are rejected so counters c
 - Upstream USD costs are converted through `FX_API_URL` (default Frankfurter).
 - FX rates are cached and single-flight.
 - `FX_API_KEY` is optional.
+- `FX_API_FALLBACK_URL` is optional and empty by default. It is asked only when `FX_API_URL` fails, must accept the same `from`/`to` query, and never receives `FX_API_KEY`. Example: `https://allratestoday.com/api/compat/frankfurter/latest` (ECB daily rates, about 30 currencies, monthly per-IP cap, credit link required where its rates are shown publicly).
 - `FX_MAX_STALE_MS` bounds fallback after refresh failures.
 - Amount rules and downstream prices are tagged with their currency.
 

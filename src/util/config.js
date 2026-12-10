@@ -93,6 +93,7 @@ export function loadConfig(env = process.env) {
     billingCurrency: String(env.BILLING_CURRENCY || 'USD').toUpperCase(),
     fxApiUrl: env.FX_API_URL || 'https://api.frankfurter.app/latest',
     fxApiKey: env.FX_API_KEY || '',
+    fxApiFallbackUrl: env.FX_API_FALLBACK_URL || '',
     fxCacheTtlMs: readNumber(env, 'FX_CACHE_TTL_MS', 3600000, { min: 60000 }),
     fxMaxStaleMs: readNumber(env, 'FX_MAX_STALE_MS', 86400000, { min: 60000 }),
     cachedInputDiscount: readNumber(env, 'CACHED_INPUT_DISCOUNT', 0.1, { min: 0, max: 1 }),
